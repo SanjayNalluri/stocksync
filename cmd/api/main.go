@@ -21,7 +21,7 @@ type orderRequest struct {
 // placeFunc is any function that places an order (naive, atomic or locked).
 type placeFunc func(ctx context.Context, pool *pgxpool.Pool, productID int64, qty int) (int64, error)
 
-// orderHandler turns a placeFunc into an HTTP handler, so all 3 routes share the same code.
+// orderHandler turns a placeFunc into an HTTP handler, so the 3 test routes share the same code.
 func orderHandler(pool *pgxpool.Pool, place placeFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req orderRequest
@@ -68,7 +68,35 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "db": "up"})
 	})
 
-	// Three ways to place an order
+	// The REAL order endpoint: safe stock + Idempotency-Key (no double orders)
+	r.POST("/orders", func(c *gin.Context) {
+		key := c.GetHeader("Idempotency-Key")
+		if key == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Idempotency-Key header is required"})
+			return
+		}
+		var req orderRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		id, created, err := orders.PlaceIdempotent(c.Request.Context(), pool, key, req.ProductID, req.Quantity)
+		if errors.Is(err, orders.ErrOutOfStock) {
+			c.JSON(http.StatusConflict, gin.H{"error": "out of stock"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if created {
+			c.JSON(http.StatusCreated, gin.H{"order_id": id, "replayed": false})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"order_id": id, "replayed": true}) // same key seen before
+	})
+
+	// Test routes: three ways to place an order (for the overselling experiment)
 	r.POST("/orders/naive", orderHandler(pool, orders.PlaceNaive))   // WRONG: oversells
 	r.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
 	r.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
