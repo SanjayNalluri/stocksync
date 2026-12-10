@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log"
 	"net/http"
@@ -59,14 +60,45 @@ func getEnv(key, def string) string {
 	return def
 }
 
+// newRedisClient uses REDIS_URL if set (cloud, e.g. rediss://... on Upstash with TLS),
+// otherwise REDIS_ADDR (local Docker, e.g. localhost:6379).
+func newRedisClient() (*redis.Client, error) {
+	if url := os.Getenv("REDIS_URL"); url != "" {
+		opts, err := redis.ParseURL(url)
+		if err != nil {
+			return nil, err
+		}
+		return redis.NewClient(opts), nil
+	}
+	return redis.NewClient(&redis.Options{Addr: getEnv("REDIS_ADDR", "localhost:6379")}), nil
+}
+
+// adminOnly protects routes with the X-Admin-Token header.
+// If ADMIN_TOKEN is empty (local development), the routes stay open.
+func adminOnly(token string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if token == "" {
+			c.Next()
+			return
+		}
+		given := c.GetHeader("X-Admin-Token")
+		if subtle.ConstantTimeCompare([]byte(given), []byte(token)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "admin token required"})
+			return
+		}
+		c.Next()
+	}
+}
+
 func main() {
-	// ctx is cancelled when you press Ctrl+C, so everything shuts down cleanly
+	// ctx is cancelled on Ctrl+C (local) or SIGTERM (Render), so everything shuts down cleanly
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// --- Settings (from environment variables, with local defaults) ---
 	dbURL := getEnv("DATABASE_URL", "postgres://stocksync:stocksync@localhost:5432/stocksync")
-	redisAddr := getEnv("REDIS_ADDR", "localhost:6379")
+	port := getEnv("PORT", "8080") // Render sets PORT automatically
+	adminToken := os.Getenv("ADMIN_TOKEN")
 	rateLimit, err := strconv.Atoi(getEnv("RATE_LIMIT", "20")) // requests per second per IP
 	if err != nil {
 		log.Fatalf("RATE_LIMIT must be a number: %v", err)
@@ -80,7 +112,10 @@ func main() {
 	defer pool.Close()
 
 	// --- Redis ---
-	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
+	rdb, err := newRedisClient()
+	if err != nil {
+		log.Fatalf("bad REDIS_URL: %v", err)
+	}
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		log.Fatalf("cannot connect to redis: %v", err)
 	}
@@ -136,13 +171,16 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"order_id": id, "replayed": true}) // same key seen before
 	})
 
+	// Everything below needs the admin token when ADMIN_TOKEN is set (on Render)
+	admin := r.Group("/", adminOnly(adminToken))
+
 	// Test routes: three ways to place an order (for the overselling experiment)
-	r.POST("/orders/naive", orderHandler(pool, orders.PlaceNaive))   // WRONG: oversells
-	r.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
-	r.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
+	admin.POST("/orders/naive", orderHandler(pool, orders.PlaceNaive))   // WRONG: oversells
+	admin.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
+	admin.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
 
 	// Reset: stock back to 100, delete all orders, events and the stream
-	r.POST("/admin/reset", func(c *gin.Context) {
+	admin.POST("/admin/reset", func(c *gin.Context) {
 		_, err := pool.Exec(c.Request.Context(),
 			`TRUNCATE orders, outbox RESTART IDENTITY; UPDATE products SET stock = 100 WHERE id = 1;`)
 		if err != nil {
@@ -154,7 +192,7 @@ func main() {
 	})
 
 	// Stats: stock left vs units sold
-	r.GET("/admin/stats", func(c *gin.Context) {
+	admin.GET("/admin/stats", func(c *gin.Context) {
 		var stock, sold int
 		err := pool.QueryRow(c.Request.Context(),
 			`SELECT (SELECT stock FROM products WHERE id = 1),
@@ -172,7 +210,7 @@ func main() {
 	})
 
 	// Outbox stats: events in Postgres vs events that reached the Redis Stream
-	r.GET("/admin/outbox", func(c *gin.Context) {
+	admin.GET("/admin/outbox", func(c *gin.Context) {
 		var total, pending int
 		err := pool.QueryRow(c.Request.Context(),
 			`SELECT COUNT(*), COUNT(*) FILTER (WHERE published_at IS NULL) FROM outbox`).
@@ -190,16 +228,17 @@ func main() {
 		})
 	})
 
-	// Run the server, and shut it down gracefully on Ctrl+C
-	srv := &http.Server{Addr: ":8080", Handler: r}
+	// Run the server, and shut it down gracefully on Ctrl+C / SIGTERM
+	srv := &http.Server{Addr: ":" + port, Handler: r}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}
 	}()
-	log.Printf("StockSync listening on :8080 (rate limit %d req/s per IP)", rateLimit)
+	log.Printf("StockSync listening on :%s (rate limit %d req/s per IP, admin protected: %v)",
+		port, rateLimit, adminToken != "")
 
-	<-ctx.Done() // wait for Ctrl+C
+	<-ctx.Done() // wait for shutdown signal
 	log.Println("shutting down...")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
