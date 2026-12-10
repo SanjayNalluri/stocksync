@@ -6,223 +6,421 @@
 <title>StockSync · Flash Sale</title>
 <style>
   :root {
-    --bg: #0e0f12; --panel: #17191f; --line: #262a33; --text: #e8e9ec;
-    --muted: #8b90a0; --accent: #ff5a36; --ok: #2fbf71; --warn: #f2b134; --bad: #e5484d;
+    --bg: #0d0e11; --panel: #16181d; --panel2: #1c1f26; --line: #262a33; --text: #e8e9ec;
+    --muted: #8b90a0; --accent: #ff5a36; --ok: #2fbf71; --warn: #f2a634; --bad: #e5484d; --info: #4c8dff;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 20px 60px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-  h1 { margin: 0; font-size: 26px; letter-spacing: -0.5px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  code { font-family: Consolas, monospace; font-size: 12.5px; color: #c9cbd3; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 56px; }
+
+  /* header */
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.5px; }
   h1 span { color: var(--accent); }
-  .sub { color: var(--muted); font-size: 13px; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; }
-  .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-top: 24px; }
-  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
-  .card h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; text-transform: uppercase;
-             letter-spacing: 1px; color: var(--muted); }
-  .product { display: flex; justify-content: space-between; align-items: flex-end; }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--accent);
+         border: 1px solid rgba(255,90,54,.4); background: rgba(255,90,54,.08); padding: 3px 8px; border-radius: 99px; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+            background: var(--panel); border: 1px solid var(--line); padding: 6px 12px; border-radius: 99px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(47,191,113,.6); } 70% { box-shadow: 0 0 0 7px rgba(47,191,113,0); } 100% { box-shadow: 0 0 0 0 rgba(47,191,113,0); } }
+
+  /* concept strip */
+  .concepts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chip { font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line);
+          padding: 6px 10px; border-radius: 8px; }
+  .chip b { color: var(--text); font-weight: 600; }
+
+  /* layout */
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; margin-top: 18px; }
+  .col { display: grid; gap: 16px; align-content: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h2 { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; }
+
+  /* product */
+  .product { display: grid; grid-template-columns: 92px 1fr auto; gap: 16px; align-items: center; }
+  .pimg { width: 92px; height: 92px; border-radius: 14px; background: radial-gradient(circle at 30% 20%, #2a2e38, #15171c);
+          border: 1px solid var(--line); display: grid; place-items: center; }
   .pname { font-size: 20px; font-weight: 600; }
-  .price { color: var(--muted); }
-  .stock { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
-  .stock small { font-size: 16px; color: var(--muted); font-weight: 400; }
-  .bar { height: 10px; background: var(--line); border-radius: 6px; margin: 16px 0 8px; overflow: hidden; }
-  .bar div { height: 100%; width: 100%; background: var(--accent); transition: width .4s; }
-  .stats { display: flex; gap: 24px; color: var(--muted); font-size: 13px; }
-  .stats b { color: var(--text); font-size: 16px; }
-  .stats .zero b { color: var(--ok); }
+  .price { color: var(--muted); font-size: 14px; }
+  .badge { display: inline-block; margin-top: 6px; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; }
+  .badge.ok { color: var(--ok); background: rgba(47,191,113,.1); }
+  .badge.low { color: var(--warn); background: rgba(242,166,52,.12); }
+  .badge.out { color: var(--bad); background: rgba(229,72,77,.12); }
+  .stock { text-align: right; }
+  .stock .n { font-size: 60px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stock .l { color: var(--muted); font-size: 13px; }
+  .bar { height: 10px; background: var(--line); border-radius: 6px; margin: 18px 0 8px; overflow: hidden; }
+  .bar div { height: 100%; width: 100%; background: linear-gradient(90deg, #ff7a45, var(--accent)); border-radius: 6px;
+             transition: width .6s cubic-bezier(.2,.8,.2,1), background .3s; }
+  .bar div.low { background: var(--warn); }
+  .meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); }
+  .meta b { color: var(--text); }
+  .meta .zero b { color: var(--ok); }
+
+  /* buttons */
   .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
-  button { font: inherit; border: 1px solid var(--line); background: #20232b; color: var(--text);
-           padding: 10px 16px; border-radius: 8px; cursor: pointer; }
-  button:hover { border-color: var(--muted); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+           padding: 10px 16px; border-radius: 9px; cursor: pointer; transition: border-color .15s, transform .05s; }
+  button:hover { border-color: #3a3f4b; }
+  button:active { transform: translateY(1px); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .msg { margin-top: 14px; min-height: 24px; font-size: 14px; }
-  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  .tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
-  .tally div { background: #1d2027; border-radius: 8px; padding: 10px; text-align: center; }
-  .tally b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
-  .tally span { font-size: 11px; color: var(--muted); }
-  .feed { list-style: none; margin: 0; padding: 0; max-height: 330px; overflow: auto;
+  button.small { padding: 5px 10px; font-size: 12.5px; border-radius: 7px; }
+  button.danger { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 12px 0 0; }
+
+  /* analytics */
+  .tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 520px) { .tally { grid-template-columns: repeat(2, 1fr); } }
+  .t { background: var(--panel2); border-radius: 10px; padding: 12px; border-left: 3px solid var(--line); }
+  .t .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .t .k { font-size: 11.5px; color: var(--muted); }
+  .t .p { font-size: 11.5px; color: var(--muted); float: right; margin-top: 6px; }
+  .t.ok { border-color: var(--ok); } .t.ok .v { color: var(--ok); }
+  .t.warn { border-color: var(--warn); } .t.warn .v { color: var(--warn); }
+  .t.bad { border-color: var(--bad); } .t.bad .v { color: var(--bad); }
+  .t.info { border-color: var(--info); } .t.info .v { color: var(--info); }
+  .chart { margin-top: 14px; background: var(--panel2); border-radius: 10px; padding: 10px 12px 6px; }
+  .chart .cl { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+  svg.spark { width: 100%; height: 70px; display: block; }
+
+  /* feeds */
+  .feed { list-style: none; margin: 0; padding: 0 4px 0 0; max-height: 260px; overflow-y: auto;
           font-family: Consolas, monospace; font-size: 12.5px; }
-  .feed li { padding: 7px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
-  .feed li .t { color: var(--muted); }
-  .empty { color: var(--muted); font-size: 13px; }
-  .admin { display: flex; gap: 8px; margin-top: 10px; }
-  .admin input { flex: 1; font: inherit; background: #1d2027; border: 1px solid var(--line); color: var(--text);
-                 border-radius: 8px; padding: 9px 12px; }
-  .note { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
-  footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+  .feed li { padding: 7px 0 7px 10px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between;
+             gap: 10px; border-left: 3px solid transparent; animation: in .35s ease; }
+  .feed li .tm { color: var(--muted); white-space: nowrap; }
+  .feed li.ok { border-left-color: var(--ok); } .feed li.warn { border-left-color: var(--warn); }
+  .feed li.bad { border-left-color: var(--bad); } .feed li.info { border-left-color: var(--info); }
+  .feed .empty { color: var(--muted); border: 0; font-family: inherit; padding-left: 0; }
+  @keyframes in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  .feed::-webkit-scrollbar { width: 6px; } .feed::-webkit-scrollbar-thumb { background: #333844; border-radius: 6px; }
+  .feed { scrollbar-width: thin; scrollbar-color: #333844 transparent; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+
+  /* admin */
+  .admin { display: flex; gap: 8px; }
+  .admin input { flex: 1; min-width: 0; font: inherit; background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+                 border-radius: 9px; padding: 9px 12px; }
+
+  /* toast */
+  #toast { position: fixed; right: 20px; bottom: 20px; padding: 12px 16px; border-radius: 10px; background: var(--panel2);
+           border: 1px solid var(--line); font-size: 14px; opacity: 0; transform: translateY(10px); transition: .25s; pointer-events: none; }
+  #toast.show { opacity: 1; transform: none; }
+  #toast.ok { border-color: var(--ok); } #toast.warn { border-color: var(--warn); }
+  #toast.bad { border-color: var(--bad); } #toast.info { border-color: var(--info); }
+  footer { margin-top: 26px; color: var(--muted); font-size: 12.5px; }
   footer a { color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>Stock<span>Sync</span> flash sale</h1>
-    <div class="sub"><span id="liveDot" class="dot"></span><span id="liveText">connecting…</span></div>
+    <div class="brand">
+      <h1>Stock<span>Sync</span></h1>
+      <span class="tag">Flash sale</span>
+    </div>
+    <div class="status"><span id="liveDot" class="dot"></span><span id="liveText">connecting…</span></div>
   </header>
 
+  <div class="concepts">
+    <span class="chip"><b>Atomic UPDATE</b> · no overselling</span>
+    <span class="chip"><b>Idempotency-Key</b> · retries never double-sell</span>
+    <span class="chip"><b>Transactional outbox</b> → Redis Stream</span>
+    <span class="chip"><b>Rate limit</b> · 20 req/s per IP</span>
+    <span class="chip"><b>Go</b> · PostgreSQL · Redis · Docker</span>
+  </div>
+
   <div class="grid">
-    <!-- Left: product + buying -->
-    <div class="card">
-      <h2>Live inventory</h2>
-      <div class="product">
-        <div>
-          <div class="pname" id="pname">Flash Sale Phone</div>
-          <div class="price" id="price">₹9,999</div>
+    <div class="col">
+      <!-- Inventory + actions -->
+      <div class="card">
+        <div class="head"><h2>Live inventory</h2></div>
+        <div class="product">
+          <div class="pimg">
+            <svg width="46" height="70" viewBox="0 0 46 70" aria-hidden="true">
+              <rect x="1.5" y="1.5" width="43" height="67" rx="8" fill="#0f1115" stroke="#3a3f4b" stroke-width="2"/>
+              <rect x="5" y="8" width="36" height="52" rx="3" fill="url(#g)"/>
+              <rect x="18" y="4" width="10" height="2" rx="1" fill="#3a3f4b"/>
+              <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#ff7a45"/><stop offset="1" stop-color="#7a2bff"/></linearGradient></defs>
+            </svg>
+          </div>
+          <div>
+            <div class="pname" id="pname">Flash Sale Phone</div>
+            <div class="price" id="price">₹9,999</div>
+            <span class="badge ok" id="badge">In stock</span>
+          </div>
+          <div class="stock"><div class="n" id="stock">–</div><div class="l">left</div></div>
         </div>
-        <div class="stock"><span id="stock">–</span> <small>left</small></div>
-      </div>
-      <div class="bar"><div id="bar"></div></div>
-      <div class="stats">
-        <div>Sold <b id="sold">–</b></div>
-        <div class="zero">Oversold <b id="oversold">–</b></div>
+        <div class="bar"><div id="bar"></div></div>
+        <div class="meta">
+          <span><b id="pct">–</b> remaining</span>
+          <span>Sold <b id="sold">–</b> / <span id="total">–</span></span>
+          <span class="zero">Oversold <b id="oversold">–</b></span>
+        </div>
+        <div class="btns">
+          <button class="primary" id="buyBtn">Buy now</button>
+          <button id="retryBtn" disabled>Retry same request</button>
+          <button id="rushBtn">Simulate 50 buyers</button>
+        </div>
+        <p class="hint">"Retry" re-sends the same <code>Idempotency-Key</code>: the server returns the original order instead of
+          selling a second phone. The 50-buyer rush comes from one IP, so the rate limiter blocks part of it.</p>
       </div>
 
-      <div class="btns">
-        <button class="primary" id="buyBtn">Buy now</button>
-        <button id="retryBtn" disabled>Retry same request</button>
-        <button id="rushBtn">Simulate 50 buyers</button>
+      <!-- Analytics -->
+      <div class="card">
+        <div class="head"><h2>Responses from your browser</h2><button class="small" id="clearStats">Clear</button></div>
+        <div class="tally">
+          <div class="t ok"><div class="v" id="c201">0</div><span class="k">201 bought</span><span class="p" id="p201"></span></div>
+          <div class="t warn"><div class="v" id="c409">0</div><span class="k">409 sold out</span><span class="p" id="p409"></span></div>
+          <div class="t bad"><div class="v" id="c429">0</div><span class="k">429 rate-limited</span><span class="p" id="p429"></span></div>
+          <div class="t info"><div class="v" id="c200">0</div><span class="k">200 replayed</span><span class="p" id="p200"></span></div>
+        </div>
+        <div class="chart">
+          <div class="cl"><span>Stock over the last 2 minutes</span><span id="chartNow"></span></div>
+          <svg class="spark" id="spark" viewBox="0 0 300 70" preserveAspectRatio="none">
+            <path id="sparkArea" fill="rgba(255,90,54,.12)"/>
+            <path id="sparkLine" fill="none" stroke="#ff5a36" stroke-width="2" vector-effect="non-scaling-stroke"/>
+          </svg>
+        </div>
       </div>
-      <div class="msg" id="msg"></div>
-
-      <div class="tally" id="tally" hidden>
-        <div><b id="t201" class="ok">0</b><span>201 bought</span></div>
-        <div><b id="t409" class="warn">0</b><span>409 sold out</span></div>
-        <div><b id="t429" class="bad">0</b><span>429 rate-limited</span></div>
-        <div><b id="tErr">0</b><span>other</span></div>
-      </div>
-      <p class="note">Each buy sends a unique <code>Idempotency-Key</code>. "Retry" re-sends the same key, so the server returns the
-        original order instead of selling a second phone. The 50-buyer rush comes from one IP, so the Redis rate limiter
-        (20 req/s per IP) blocks part of it.</p>
     </div>
 
-    <!-- Right: event feed + admin -->
-    <div class="card">
-      <h2>Order events (Redis stream)</h2>
-      <ul class="feed" id="feed"><li class="empty">No events yet. Buy something.</li></ul>
-      <p class="note">Each order writes an event to an outbox table in the same transaction. A background relay
-        publishes it here.</p>
+    <div class="col">
+      <!-- Redis stream -->
+      <div class="card">
+        <div class="head">
+          <h2>Order events · Redis Stream</h2>
+          <div><button class="small" id="pauseBtn">Pause</button> <button class="small" id="clearFeed">Clear</button></div>
+        </div>
+        <ul class="feed" id="feed"><li class="empty">No events yet. Buy something.</li></ul>
+        <p class="hint">Each order and its event are saved in one database transaction (outbox). A background relay
+          publishes the event to this stream.</p>
+      </div>
 
-      <h2 style="margin-top:20px">Admin</h2>
-      <div class="admin">
-        <input id="token" type="password" placeholder="Admin token" autocomplete="off">
-        <button id="resetBtn">Reset stock</button>
+      <!-- Request log -->
+      <div class="card">
+        <div class="head"><h2>Your requests</h2></div>
+        <ul class="feed" id="reqLog"><li class="empty">Click Buy now or run the rush.</li></ul>
+        <div class="legend">
+          <span><i style="background:var(--ok)"></i>bought</span>
+          <span><i style="background:var(--warn)"></i>sold out</span>
+          <span><i style="background:var(--bad)"></i>rate-limited</span>
+          <span><i style="background:var(--info)"></i>replayed</span>
+        </div>
+      </div>
+
+      <!-- Admin -->
+      <div class="card">
+        <div class="head"><h2>Admin</h2><span class="hint" style="margin:0" id="adminState">token not entered</span></div>
+        <div class="admin">
+          <input id="token" type="password" placeholder="Admin token" autocomplete="off">
+          <button id="resetBtn">Reset stock</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <footer>Go · PostgreSQL · Redis · Docker ·
-    <a href="https://github.com/SanjayNalluri/stocksync" target="_blank">source on GitHub</a></footer>
+  <footer>Built by Sanjay Nalluri · <a href="https://github.com/SanjayNalluri/stocksync" target="_blank">source on GitHub</a></footer>
 </div>
+<div id="toast"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let total = 100;       // starting stock, used for the progress bar
-let lastKey = null;    // last Idempotency-Key, for the retry button
+const counts = { 201: 0, 409: 0, 429: 0, 200: 0 };
+const history = [];          // stock samples for the chart
+let lastKey = null;          // last Idempotency-Key, for "Retry"
+let paused = false;          // pause the Redis feed
+let clearedAfter = null;     // hide stream events up to this id
+let shownStock = null;       // for the count animation
+let resetArmed = false;
 
-function show(text, cls) { $("msg").className = "msg " + (cls || ""); $("msg").textContent = text; }
-
-async function buy(key) {
-  const res = await fetch("/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({ product_id: 1, quantity: 1 })
-  });
-  let body = {};
-  try { body = await res.json(); } catch (e) {}
-  return { status: res.status, body };
+// ---------- helpers ----------
+let toastTimer;
+function toast(text, cls) {
+  const t = $("toast");
+  t.textContent = text; t.className = "show " + (cls || "");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 2600);
+}
+function clock(d) { return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+function streamNewer(a, b) {           // compare Redis stream ids "ms-seq"
+  const [am, as] = a.split("-").map(Number), [bm, bs] = b.split("-").map(Number);
+  return am > bm || (am === bm && as > bs);
+}
+function animateNumber(el, to) {
+  const from = shownStock === null ? to : shownStock;
+  shownStock = to;
+  if (from === to) { el.textContent = to; return; }
+  const start = performance.now();
+  function step(now) {
+    const k = Math.min(1, (now - start) / 500);
+    el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
 }
 
-function explain(r) {
-  if (r.status === 201) return ["Order #" + r.body.order_id + " placed.", "ok"];
-  if (r.status === 200) return ["Replayed: same key, same order #" + r.body.order_id + ". No second phone sold.", "ok"];
-  if (r.status === 409) return ["Sold out.", "warn"];
-  if (r.status === 429) return ["Too many requests. Rate limiter kicked in, try again in a second.", "bad"];
-  return ["Error " + r.status + ": " + (r.body.error || "unknown"), "bad"];
+// ---------- requests ----------
+async function buy(key) {
+  try {
+    const res = await fetch("/orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify({ product_id: 1, quantity: 1 })
+    });
+    let body = {};
+    try { body = await res.json(); } catch (e) {}
+    return { status: res.status, body };
+  } catch (e) { return { status: 0, body: {} }; }
+}
+
+const KIND = {
+  201: ["ok", (b) => "201 bought · order #" + b.order_id],
+  200: ["info", (b) => "200 replayed · same order #" + b.order_id],
+  409: ["warn", () => "409 sold out"],
+  429: ["bad", () => "429 rate-limited"]
+};
+function record(r, key) {
+  if (counts[r.status] !== undefined) counts[r.status]++;
+  const [cls, label] = KIND[r.status] || ["bad", () => "error " + r.status];
+  const log = $("reqLog");
+  if (log.querySelector(".empty")) log.innerHTML = "";
+  const li = document.createElement("li");
+  li.className = cls;
+  li.innerHTML = "<span>" + label(r.body) + " <span class='tm'>key " + key.slice(0, 8) + "</span></span><span class='tm'>" +
+                 clock(new Date()) + "</span>";
+  log.prepend(li);
+  while (log.children.length > 60) log.lastChild.remove();
+  return cls;
+}
+function renderCounts() {
+  const total = counts[201] + counts[409] + counts[429] + counts[200];
+  for (const s of [201, 409, 429, 200]) {
+    $("c" + s).textContent = counts[s];
+    $("p" + s).textContent = total ? Math.round(counts[s] / total * 100) + "%" : "";
+  }
 }
 
 $("buyBtn").onclick = async () => {
   lastKey = crypto.randomUUID();
-  const [t, c] = explain(await buy(lastKey));
-  show(t, c);
+  const r = await buy(lastKey);
+  const cls = record(r, lastKey); renderCounts();
+  toast(KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed", cls);
   $("retryBtn").disabled = false;
-  refresh();
+  refreshStock(); refreshEvents();
 };
 
 $("retryBtn").onclick = async () => {
   if (!lastKey) return;
-  const [t, c] = explain(await buy(lastKey));
-  show(t, c);
-  refresh();
+  const r = await buy(lastKey);
+  const cls = record(r, lastKey); renderCounts();
+  toast(r.status === 200 ? "Replayed: no second phone sold" : (KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed"), cls);
+  refreshStock();
 };
 
 $("rushBtn").onclick = async () => {
   $("rushBtn").disabled = true;
-  show("Sending 50 buyers at once…");
-  const counts = { 201: 0, 409: 0, 429: 0, other: 0 };
-  $("tally").hidden = false;
-  const results = await Promise.all(Array.from({ length: 50 }, () =>
-    buy(crypto.randomUUID()).catch(() => ({ status: 0, body: {} }))));
-  for (const r of results) {
-    if (counts[r.status] !== undefined) counts[r.status]++; else counts.other++;
-  }
-  $("t201").textContent = counts[201]; $("t409").textContent = counts[409];
-  $("t429").textContent = counts[429]; $("tErr").textContent = counts.other;
-  show("Rush finished.", "ok");
+  toast("Sending 50 buyers at once…", "info");
+  const keys = Array.from({ length: 50 }, () => crypto.randomUUID());
+  const results = await Promise.all(keys.map((k) => buy(k)));
+  results.forEach((r, i) => record(r, keys[i]));
+  renderCounts();
+  const got = results.filter((r) => r.status === 201).length;
+  toast("Rush finished: " + got + " bought, " + (50 - got) + " rejected", "ok");
   $("rushBtn").disabled = false;
-  refresh();
+  refreshStock(); refreshEvents();
 };
 
+$("clearStats").onclick = () => {
+  for (const s in counts) counts[s] = 0;
+  renderCounts();
+  $("reqLog").innerHTML = '<li class="empty">Click Buy now or run the rush.</li>';
+};
+
+// ---------- admin ----------
+$("token").oninput = () => { $("adminState").textContent = $("token").value ? "token entered" : "token not entered"; };
 $("resetBtn").onclick = async () => {
+  if (!resetArmed) {
+    resetArmed = true;
+    $("resetBtn").textContent = "Confirm reset?"; $("resetBtn").classList.add("danger");
+    setTimeout(() => { resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger"); }, 3000);
+    return;
+  }
+  resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger");
   const res = await fetch("/admin/reset", { method: "POST", headers: { "X-Admin-Token": $("token").value } });
-  if (res.ok) { show("Stock reset to 100.", "ok"); $("tally").hidden = true; lastKey = null; $("retryBtn").disabled = true; }
-  else show(res.status === 401 ? "Wrong admin token." : "Reset failed (" + res.status + ").", "bad");
-  refresh();
+  if (res.ok) {
+    toast("Stock reset to 100", "ok");
+    $("adminState").textContent = "authorised";
+    clearedAfter = null; lastKey = null; $("retryBtn").disabled = true;
+    history.length = 0;
+  } else {
+    toast(res.status === 401 ? "Wrong admin token" : "Reset failed (" + res.status + ")", "bad");
+    $("adminState").textContent = res.status === 401 ? "wrong token" : "error";
+  }
+  refreshStock(); refreshEvents();
 };
 
+// ---------- live stock ----------
 async function refreshStock() {
   try {
     const s = await (await fetch("/api/stock")).json();
-    total = Math.max(total, s.stock + s.sold);
+    const total = s.stock + s.sold > 0 ? s.stock + s.sold : 100;
+    const pct = Math.round(s.stock / total * 100);
     $("pname").textContent = s.name;
     $("price").textContent = "₹" + (s.price_cents / 100).toLocaleString("en-IN");
-    $("stock").textContent = s.stock;
-    $("sold").textContent = s.sold;
+    animateNumber($("stock"), s.stock);
+    $("sold").textContent = s.sold; $("total").textContent = total;
     $("oversold").textContent = s.oversold;
-    $("bar").style.width = (total ? (s.stock / total) * 100 : 0) + "%";
+    $("pct").textContent = pct + "%";
+    $("bar").style.width = pct + "%";
+    $("bar").className = s.stock > 0 && s.stock <= 10 ? "low" : "";
+    const b = $("badge");
+    if (s.stock === 0) { b.className = "badge out"; b.textContent = "Sold out"; }
+    else if (s.stock <= 10) { b.className = "badge low"; b.textContent = "Only " + s.stock + " left"; }
+    else { b.className = "badge ok"; b.textContent = "In stock"; }
+    history.push(s.stock); if (history.length > 120) history.shift();
+    drawChart(total);
     $("liveDot").className = "dot on"; $("liveText").textContent = "live";
   } catch (e) {
     $("liveDot").className = "dot"; $("liveText").textContent = "offline";
   }
 }
 
+function drawChart(total) {
+  if (history.length < 2) return;
+  const w = 300, h = 70, n = history.length;
+  const pts = history.map((v, i) => [(i / (n - 1)) * w, h - 4 - (v / total) * (h - 8)]);
+  const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+  $("sparkLine").setAttribute("d", line);
+  $("sparkArea").setAttribute("d", line + " L" + w + " " + h + " L0 " + h + " Z");
+  $("chartNow").textContent = history[n - 1] + " left";
+}
+
+// ---------- Redis stream feed ----------
+let lastTopId = null;
 async function refreshEvents() {
+  if (paused) return;
   try {
-    const events = await (await fetch("/api/events")).json();
-    if (!events.length) { $("feed").innerHTML = '<li class="empty">No events yet. Buy something.</li>'; return; }
-    $("feed").innerHTML = "";
+    let events = await (await fetch("/api/events")).json();
+    if (clearedAfter) events = events.filter((e) => streamNewer(e.stream_id, clearedAfter));
+    const top = events.length ? events[0].stream_id : "none";
+    if (top === lastTopId) return;            // nothing new, keep the list (no flicker)
+    lastTopId = top;
+    const feed = $("feed");
+    if (!events.length) { feed.innerHTML = '<li class="empty">No events yet. Buy something.</li>'; return; }
+    feed.innerHTML = "";
     for (const e of events) {
       let p = {};
       try { p = JSON.parse(e.payload); } catch (err) {}
       const id = p.order_id ?? p.OrderID ?? "?";
       const ms = Number(String(e.stream_id).split("-")[0]);
       const li = document.createElement("li");
-      li.innerHTML = "<span>" + e.event_type + " · order #" + id + "</span><span class='t'>" +
-                     new Date(ms).toLocaleTimeString() + "</span>";
-      $("feed").appendChild(li);
-    }
-  } catch (e) {}
-}
-
-function refresh() { refreshStock(); refreshEvents(); }
-refresh();
-setInterval(refreshStock, 1000);
-setInterval(refreshEvents, 1500);
-</script>
-</body>
-</html>
+      li.className = "ok";
+      li.innerHTML =
