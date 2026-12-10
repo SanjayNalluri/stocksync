@@ -10,11 +10,36 @@ import (
 	"github.com/SanjayNalluri/stocksync/internal/db"
 	"github.com/SanjayNalluri/stocksync/internal/orders"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type orderRequest struct {
 	ProductID int64 `json:"product_id" binding:"required"`
 	Quantity  int   `json:"quantity" binding:"required,min=1"`
+}
+
+// placeFunc is any function that places an order (naive, atomic or locked).
+type placeFunc func(ctx context.Context, pool *pgxpool.Pool, productID int64, qty int) (int64, error)
+
+// orderHandler turns a placeFunc into an HTTP handler, so all 3 routes share the same code.
+func orderHandler(pool *pgxpool.Pool, place placeFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req orderRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		id, err := place(c.Request.Context(), pool, req.ProductID, req.Quantity)
+		if errors.Is(err, orders.ErrOutOfStock) {
+			c.JSON(http.StatusConflict, gin.H{"error": "out of stock"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusCreated, gin.H{"order_id": id})
+	}
 }
 
 func main() {
@@ -43,24 +68,10 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "db": "up"})
 	})
 
-	// Place an order the WRONG way (to show overselling)
-	r.POST("/orders/naive", func(c *gin.Context) {
-		var req orderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		id, err := orders.PlaceNaive(c.Request.Context(), pool, req.ProductID, req.Quantity)
-		if errors.Is(err, orders.ErrOutOfStock) {
-			c.JSON(http.StatusConflict, gin.H{"error": "out of stock"})
-			return
-		}
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusCreated, gin.H{"order_id": id})
-	})
+	// Three ways to place an order
+	r.POST("/orders/naive", orderHandler(pool, orders.PlaceNaive))   // WRONG: oversells
+	r.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
+	r.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
 
 	// Reset: stock back to 100, delete all orders
 	r.POST("/admin/reset", func(c *gin.Context) {
