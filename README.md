@@ -4,7 +4,11 @@
 
 A flash-sale order and inventory service in Go. It shows how to sell a limited stock to thousands of buyers at once **without overselling**, without double-charging on retries, and without losing events.
 
-**Live demo:** https://stocksync-production-487d88a9.up.railway.app/health
+**Live demo:** https://stocksync-production-487d88a9.up.railway.app
+
+![StockSync live dashboard](docs/dashboard.png)
+
+On the live dashboard you can buy a phone, retry the same request (idempotency), and fire 50 buyers at once to watch the stock, the Redis event stream and the rate limiter react in real time.
 
 ## The problem
 
@@ -20,6 +24,7 @@ A flash-sale order and inventory service in Go. It shows how to sell a limited s
 | 20 retries with the same `Idempotency-Key` | **1 order created**, 19 replayed, stock dropped by 1 |
 | 100 orders through the transactional outbox | 100 events stored, **100 published** to the Redis Stream, 0 pending |
 | k6 load test: 0 → 500 virtual users, 15 s | **~3,300 req/s, p95 171 ms, 0% errors, 100 sold, 0 oversold** |
+| Live deploy: 200 buyers at once over the internet | **100 sold, 100 sold out, 0 errors, oversold 0** |
 
 ## How it works
 
@@ -30,18 +35,22 @@ A flash-sale order and inventory service in Go. It shows how to sell a limited s
 - **Transactional outbox:** the order and its `order.placed` event are written in the same database transaction. A background relay reads unpublished events with `FOR UPDATE SKIP LOCKED` and publishes them to a Redis Stream (at-least-once delivery).
 - **Rate limiting:** a Redis fixed-window counter per IP per second (`INCR` + `EXPIRE`). It fails open if Redis is down.
 - **Graceful shutdown:** in-flight requests finish before the server exits.
+- **Dashboard:** a single HTML page built into the Go binary with `go:embed`, so there is no separate frontend to host.
 
 ## Tech stack
 
-Go · Gin · PostgreSQL (pgx) · Redis (go-redis) · Docker · GitHub Actions · k6
+Go · Gin · PostgreSQL (pgx) · Redis (go-redis) · Docker · GitHub Actions · k6 · HTML/JavaScript
 Deployed on Railway, with Postgres on Neon and Redis on Upstash.
 
 ## API
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/` | Live dashboard |
 | GET | `/health` | DB and Redis status |
-| POST | `/orders` | Real endpoint. Header `Idempotency-Key`, body `{"product_id":1,"quantity":1}`. Returns `201` created, `200` replayed, or `409` out of stock. |
+| GET | `/api/stock` | Product, stock left, units sold, oversold (read-only) |
+| GET | `/api/events` | 15 newest events from the Redis Stream (read-only) |
+| POST | `/orders` | Real endpoint. Header `Idempotency-Key`, body `{"product_id":1,"quantity":1}`. Returns `201` created, `200` replayed, `409` out of stock, or `429` rate-limited. |
 | POST | `/orders/naive`, `/orders/atomic`, `/orders/locked` | Experiment endpoints (admin only in production) |
 | POST | `/admin/reset` · GET `/admin/stats` · GET `/admin/outbox` | Admin only (`X-Admin-Token` header) |
 
@@ -49,8 +58,9 @@ Deployed on Railway, with Postgres on Neon and Redis on Upstash.
 
 ```bash
 docker compose up -d --build
-curl http://localhost:8080/health
 ```
+
+Then open http://localhost:8080.
 
 Tests run against a real Postgres:
 
@@ -74,8 +84,10 @@ internal/orders/    naive, atomic, locked and idempotent order placement + concu
 internal/outbox/    outbox relay and Redis Stream publisher
 internal/httpapi/   rate-limit middleware
 internal/db/        Postgres connection pool
+web/                dashboard page (embedded into the binary)
 migrations/         SQL schema
 loadtest/           Go burst tester and k6 script
+docs/               screenshots
 ```
 
 ## Known limits
