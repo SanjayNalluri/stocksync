@@ -6,9 +6,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/SanjayNalluri/stocksync/internal/db"
 	"github.com/SanjayNalluri/stocksync/internal/orders"
+	"github.com/SanjayNalluri/stocksync/internal/outbox"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -43,7 +47,9 @@ func orderHandler(pool *pgxpool.Pool, place placeFunc) gin.HandlerFunc {
 }
 
 func main() {
-	ctx := context.Background()
+	// ctx is cancelled when you press Ctrl+C, so everything shuts down cleanly
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	// Read the database address, or use the local Docker one
 	dbURL := os.Getenv("DATABASE_URL")
@@ -57,6 +63,15 @@ func main() {
 	}
 	defer pool.Close()
 
+	// Start the outbox relay in the background
+	relay := &outbox.Relay{
+		Pool:      pool,
+		Publisher: outbox.LogPublisher{},
+		Interval:  500 * time.Millisecond,
+		BatchSize: 100,
+	}
+	go relay.Run(ctx)
+
 	r := gin.Default()
 
 	// Health check
@@ -68,7 +83,7 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "db": "up"})
 	})
 
-	// The REAL order endpoint: safe stock + Idempotency-Key (no double orders)
+	// The REAL order endpoint: safe stock + Idempotency-Key + outbox event
 	r.POST("/orders", func(c *gin.Context) {
 		key := c.GetHeader("Idempotency-Key")
 		if key == "" {
@@ -101,10 +116,10 @@ func main() {
 	r.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
 	r.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
 
-	// Reset: stock back to 100, delete all orders
+	// Reset: stock back to 100, delete all orders and events
 	r.POST("/admin/reset", func(c *gin.Context) {
 		_, err := pool.Exec(c.Request.Context(),
-			`TRUNCATE orders RESTART IDENTITY; UPDATE products SET stock = 100 WHERE id = 1;`)
+			`TRUNCATE orders, outbox RESTART IDENTITY; UPDATE products SET stock = 100 WHERE id = 1;`)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -130,5 +145,35 @@ func main() {
 		})
 	})
 
-	r.Run(":8080")
+	// Outbox stats: how many events are sent vs still waiting
+	r.GET("/admin/outbox", func(c *gin.Context) {
+		var total, pending int
+		err := pool.QueryRow(c.Request.Context(),
+			`SELECT COUNT(*), COUNT(*) FILTER (WHERE published_at IS NULL) FROM outbox`).
+			Scan(&total, &pending)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"events_total":     total,
+			"events_published": total - pending,
+			"events_pending":   pending,
+		})
+	})
+
+	// Run the server, and shut it down gracefully on Ctrl+C
+	srv := &http.Server{Addr: ":8080", Handler: r}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server error: %v", err)
+		}
+	}()
+	log.Println("StockSync listening on :8080")
+
+	<-ctx.Done() // wait for Ctrl+C
+	log.Println("shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	srv.Shutdown(shutdownCtx) // finish in-flight requests before exiting
 }
