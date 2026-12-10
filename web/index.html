@@ -233,194 +233,221 @@
 <div id="toast"></div>
 
 <script>
-const $ = (id) => document.getElementById(id);
-const counts = { 201: 0, 409: 0, 429: 0, 200: 0 };
-const history = [];          // stock samples for the chart
-let lastKey = null;          // last Idempotency-Key, for "Retry"
-let paused = false;          // pause the Redis feed
-let clearedAfter = null;     // hide stream events up to this id
-let shownStock = null;       // for the count animation
-let resetArmed = false;
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const counts = { 201: 0, 409: 0, 429: 0, 200: 0 };
+  const stockHistory = [];     // stock samples for the chart
+  let lastKey = null;          // last Idempotency-Key, for "Retry"
+  let paused = false;          // pause the Redis feed
+  let clearedAfter = null;     // hide stream events up to this id
+  let shownStock = null;       // for the count animation
+  let resetArmed = false;
 
-// ---------- helpers ----------
-let toastTimer;
-function toast(text, cls) {
-  const t = $("toast");
-  t.textContent = text; t.className = "show " + (cls || "");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 2600);
-}
-function clock(d) { return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
-function streamNewer(a, b) {           // compare Redis stream ids "ms-seq"
-  const [am, as] = a.split("-").map(Number), [bm, bs] = b.split("-").map(Number);
-  return am > bm || (am === bm && as > bs);
-}
-function animateNumber(el, to) {
-  const from = shownStock === null ? to : shownStock;
-  shownStock = to;
-  if (from === to) { el.textContent = to; return; }
-  const start = performance.now();
-  function step(now) {
-    const k = Math.min(1, (now - start) / 500);
-    el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)));
-    if (k < 1) requestAnimationFrame(step);
+  // ---------- helpers ----------
+  let toastTimer;
+  function toast(text, cls) {
+    const t = $("toast");
+    t.textContent = text; t.className = "show " + (cls || "");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 2600);
   }
-  requestAnimationFrame(step);
-}
-
-// ---------- requests ----------
-async function buy(key) {
-  try {
-    const res = await fetch("/orders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-      body: JSON.stringify({ product_id: 1, quantity: 1 })
-    });
-    let body = {};
-    try { body = await res.json(); } catch (e) {}
-    return { status: res.status, body };
-  } catch (e) { return { status: 0, body: {} }; }
-}
-
-const KIND = {
-  201: ["ok", (b) => "201 bought · order #" + b.order_id],
-  200: ["info", (b) => "200 replayed · same order #" + b.order_id],
-  409: ["warn", () => "409 sold out"],
-  429: ["bad", () => "429 rate-limited"]
-};
-function record(r, key) {
-  if (counts[r.status] !== undefined) counts[r.status]++;
-  const [cls, label] = KIND[r.status] || ["bad", () => "error " + r.status];
-  const log = $("reqLog");
-  if (log.querySelector(".empty")) log.innerHTML = "";
-  const li = document.createElement("li");
-  li.className = cls;
-  li.innerHTML = "<span>" + label(r.body) + " <span class='tm'>key " + key.slice(0, 8) + "</span></span><span class='tm'>" +
-                 clock(new Date()) + "</span>";
-  log.prepend(li);
-  while (log.children.length > 60) log.lastChild.remove();
-  return cls;
-}
-function renderCounts() {
-  const total = counts[201] + counts[409] + counts[429] + counts[200];
-  for (const s of [201, 409, 429, 200]) {
-    $("c" + s).textContent = counts[s];
-    $("p" + s).textContent = total ? Math.round(counts[s] / total * 100) + "%" : "";
+  function clock(d) { return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+  function streamNewer(a, b) {           // compare Redis stream ids "ms-seq"
+    const [am, as] = a.split("-").map(Number), [bm, bs] = b.split("-").map(Number);
+    return am > bm || (am === bm && as > bs);
   }
-}
+  function animateNumber(el, to) {
+    const from = shownStock === null ? to : shownStock;
+    shownStock = to;
+    if (from === to) { el.textContent = to; return; }
+    const start = performance.now();
+    function step(now) {
+      const k = Math.min(1, (now - start) / 500);
+      el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  }
 
-$("buyBtn").onclick = async () => {
-  lastKey = crypto.randomUUID();
-  const r = await buy(lastKey);
-  const cls = record(r, lastKey); renderCounts();
-  toast(KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed", cls);
-  $("retryBtn").disabled = false;
+  // ---------- requests ----------
+  async function buy(key) {
+    try {
+      const res = await fetch("/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify({ product_id: 1, quantity: 1 })
+      });
+      let body = {};
+      try { body = await res.json(); } catch (e) {}
+      return { status: res.status, body };
+    } catch (e) { return { status: 0, body: {} }; }
+  }
+
+  const KIND = {
+    201: ["ok", (b) => "201 bought · order #" + b.order_id],
+    200: ["info", (b) => "200 replayed · same order #" + b.order_id],
+    409: ["warn", () => "409 sold out"],
+    429: ["bad", () => "429 rate-limited"]
+  };
+  function record(r, key) {
+    if (counts[r.status] !== undefined) counts[r.status]++;
+    const [cls, label] = KIND[r.status] || ["bad", () => "error " + r.status];
+    const log = $("reqLog");
+    if (log.querySelector(".empty")) log.innerHTML = "";
+    const li = document.createElement("li");
+    li.className = cls;
+    li.innerHTML = "<span>" + label(r.body) + " <span class='tm'>key " + key.slice(0, 8) + "</span></span><span class='tm'>" +
+                   clock(new Date()) + "</span>";
+    log.prepend(li);
+    while (log.children.length > 60) log.lastChild.remove();
+    return cls;
+  }
+  function renderCounts() {
+    const total = counts[201] + counts[409] + counts[429] + counts[200];
+    for (const s of [201, 409, 429, 200]) {
+      $("c" + s).textContent = counts[s];
+      $("p" + s).textContent = total ? Math.round(counts[s] / total * 100) + "%" : "";
+    }
+  }
+
+  $("buyBtn").onclick = async () => {
+    lastKey = crypto.randomUUID();
+    const r = await buy(lastKey);
+    const cls = record(r, lastKey); renderCounts();
+    toast(KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed", cls);
+    $("retryBtn").disabled = false;
+    refreshStock(); refreshEvents();
+  };
+
+  $("retryBtn").onclick = async () => {
+    if (!lastKey) return;
+    const r = await buy(lastKey);
+    const cls = record(r, lastKey); renderCounts();
+    toast(r.status === 200 ? "Replayed: no second phone sold" : (KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed"), cls);
+    refreshStock();
+  };
+
+  $("rushBtn").onclick = async () => {
+    $("rushBtn").disabled = true;
+    toast("Sending 50 buyers at once…", "info");
+    const keys = Array.from({ length: 50 }, () => crypto.randomUUID());
+    const results = await Promise.all(keys.map((k) => buy(k)));
+    results.forEach((r, i) => record(r, keys[i]));
+    renderCounts();
+    const got = results.filter((r) => r.status === 201).length;
+    toast("Rush finished: " + got + " bought, " + (50 - got) + " rejected", "ok");
+    $("rushBtn").disabled = false;
+    refreshStock(); refreshEvents();
+  };
+
+  $("clearStats").onclick = () => {
+    for (const s in counts) counts[s] = 0;
+    renderCounts();
+    $("reqLog").innerHTML = '<li class="empty">Click Buy now or run the rush.</li>';
+  };
+
+  // ---------- admin ----------
+  $("token").oninput = () => { $("adminState").textContent = $("token").value ? "token entered" : "token not entered"; };
+  $("resetBtn").onclick = async () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      $("resetBtn").textContent = "Confirm reset?"; $("resetBtn").classList.add("danger");
+      setTimeout(() => { resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger"); }, 3000);
+      return;
+    }
+    resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger");
+    const res = await fetch("/admin/reset", { method: "POST", headers: { "X-Admin-Token": $("token").value } });
+    if (res.ok) {
+      toast("Stock reset to 100", "ok");
+      $("adminState").textContent = "authorised";
+      clearedAfter = null; lastKey = null; $("retryBtn").disabled = true;
+      stockHistory.length = 0;
+    } else {
+      toast(res.status === 401 ? "Wrong admin token" : "Reset failed (" + res.status + ")", "bad");
+      $("adminState").textContent = res.status === 401 ? "wrong token" : "error";
+    }
+    refreshStock(); refreshEvents();
+  };
+
+  // ---------- live stock ----------
+  async function refreshStock() {
+    try {
+      const s = await (await fetch("/api/stock")).json();
+      const total = s.stock + s.sold > 0 ? s.stock + s.sold : 100;
+      const pct = Math.round(s.stock / total * 100);
+      $("pname").textContent = s.name;
+      $("price").textContent = "₹" + (s.price_cents / 100).toLocaleString("en-IN");
+      animateNumber($("stock"), s.stock);
+      $("sold").textContent = s.sold; $("total").textContent = total;
+      $("oversold").textContent = s.oversold;
+      $("pct").textContent = pct + "%";
+      $("bar").style.width = pct + "%";
+      $("bar").className = s.stock > 0 && s.stock <= 10 ? "low" : "";
+      const b = $("badge");
+      if (s.stock === 0) { b.className = "badge out"; b.textContent = "Sold out"; }
+      else if (s.stock <= 10) { b.className = "badge low"; b.textContent = "Only " + s.stock + " left"; }
+      else { b.className = "badge ok"; b.textContent = "In stock"; }
+      stockHistory.push(s.stock); if (stockHistory.length > 120) stockHistory.shift();
+      drawChart(total);
+      $("liveDot").className = "dot on"; $("liveText").textContent = "live";
+    } catch (e) {
+      $("liveDot").className = "dot"; $("liveText").textContent = "offline";
+    }
+  }
+
+  function drawChart(total) {
+    if (stockHistory.length < 2) return;
+    const w = 300, h = 70, n = stockHistory.length;
+    const pts = stockHistory.map((v, i) => [(i / (n - 1)) * w, h - 4 - (v / total) * (h - 8)]);
+    const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    $("sparkLine").setAttribute("d", line);
+    $("sparkArea").setAttribute("d", line + " L" + w + " " + h + " L0 " + h + " Z");
+    $("chartNow").textContent = stockHistory[n - 1] + " left";
+  }
+
+  // ---------- Redis stream feed ----------
+  let lastTopId = null;
+  async function refreshEvents() {
+    if (paused) return;
+    try {
+      let events = await (await fetch("/api/events")).json();
+      if (clearedAfter) events = events.filter((e) => streamNewer(e.stream_id, clearedAfter));
+      const top = events.length ? events[0].stream_id : "none";
+      if (top === lastTopId) return;            // nothing new, keep the list (no flicker)
+      lastTopId = top;
+      const feed = $("feed");
+      if (!events.length) { feed.innerHTML = '<li class="empty">No events yet. Buy something.</li>'; return; }
+      feed.innerHTML = "";
+      for (const e of events) {
+        let p = {};
+        try { p = JSON.parse(e.payload); } catch (err) {}
+        const id = p.order_id ?? p.OrderID ?? "?";
+        const ms = Number(String(e.stream_id).split("-")[0]);
+        const li = document.createElement("li");
+        li.className = "ok";
+        li.innerHTML = "<span>" + e.event_type + " · order #" + id + "</span><span class='tm'>" + clock(new Date(ms)) + "</span>";
+        feed.appendChild(li);
+      }
+    } catch (e) {}
+  }
+  $("pauseBtn").onclick = () => {
+    paused = !paused;
+    $("pauseBtn").textContent = paused ? "Resume" : "Pause";
+    if (!paused) { lastTopId = null; refreshEvents(); }
+  };
+  $("clearFeed").onclick = async () => {
+    try {
+      const events = await (await fetch("/api/events")).json();
+      clearedAfter = events.length ? events[0].stream_id : null;
+    } catch (e) {}
+    lastTopId = null;
+    $("feed").innerHTML = '<li class="empty">Cleared. New events will appear here.</li>';
+  };
+
+  // ---------- start ----------
   refreshStock(); refreshEvents();
-};
-
-$("retryBtn").onclick = async () => {
-  if (!lastKey) return;
-  const r = await buy(lastKey);
-  const cls = record(r, lastKey); renderCounts();
-  toast(r.status === 200 ? "Replayed: no second phone sold" : (KIND[r.status] ? KIND[r.status][1](r.body) : "Request failed"), cls);
-  refreshStock();
-};
-
-$("rushBtn").onclick = async () => {
-  $("rushBtn").disabled = true;
-  toast("Sending 50 buyers at once…", "info");
-  const keys = Array.from({ length: 50 }, () => crypto.randomUUID());
-  const results = await Promise.all(keys.map((k) => buy(k)));
-  results.forEach((r, i) => record(r, keys[i]));
-  renderCounts();
-  const got = results.filter((r) => r.status === 201).length;
-  toast("Rush finished: " + got + " bought, " + (50 - got) + " rejected", "ok");
-  $("rushBtn").disabled = false;
-  refreshStock(); refreshEvents();
-};
-
-$("clearStats").onclick = () => {
-  for (const s in counts) counts[s] = 0;
-  renderCounts();
-  $("reqLog").innerHTML = '<li class="empty">Click Buy now or run the rush.</li>';
-};
-
-// ---------- admin ----------
-$("token").oninput = () => { $("adminState").textContent = $("token").value ? "token entered" : "token not entered"; };
-$("resetBtn").onclick = async () => {
-  if (!resetArmed) {
-    resetArmed = true;
-    $("resetBtn").textContent = "Confirm reset?"; $("resetBtn").classList.add("danger");
-    setTimeout(() => { resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger"); }, 3000);
-    return;
-  }
-  resetArmed = false; $("resetBtn").textContent = "Reset stock"; $("resetBtn").classList.remove("danger");
-  const res = await fetch("/admin/reset", { method: "POST", headers: { "X-Admin-Token": $("token").value } });
-  if (res.ok) {
-    toast("Stock reset to 100", "ok");
-    $("adminState").textContent = "authorised";
-    clearedAfter = null; lastKey = null; $("retryBtn").disabled = true;
-    history.length = 0;
-  } else {
-    toast(res.status === 401 ? "Wrong admin token" : "Reset failed (" + res.status + ")", "bad");
-    $("adminState").textContent = res.status === 401 ? "wrong token" : "error";
-  }
-  refreshStock(); refreshEvents();
-};
-
-// ---------- live stock ----------
-async function refreshStock() {
-  try {
-    const s = await (await fetch("/api/stock")).json();
-    const total = s.stock + s.sold > 0 ? s.stock + s.sold : 100;
-    const pct = Math.round(s.stock / total * 100);
-    $("pname").textContent = s.name;
-    $("price").textContent = "₹" + (s.price_cents / 100).toLocaleString("en-IN");
-    animateNumber($("stock"), s.stock);
-    $("sold").textContent = s.sold; $("total").textContent = total;
-    $("oversold").textContent = s.oversold;
-    $("pct").textContent = pct + "%";
-    $("bar").style.width = pct + "%";
-    $("bar").className = s.stock > 0 && s.stock <= 10 ? "low" : "";
-    const b = $("badge");
-    if (s.stock === 0) { b.className = "badge out"; b.textContent = "Sold out"; }
-    else if (s.stock <= 10) { b.className = "badge low"; b.textContent = "Only " + s.stock + " left"; }
-    else { b.className = "badge ok"; b.textContent = "In stock"; }
-    history.push(s.stock); if (history.length > 120) history.shift();
-    drawChart(total);
-    $("liveDot").className = "dot on"; $("liveText").textContent = "live";
-  } catch (e) {
-    $("liveDot").className = "dot"; $("liveText").textContent = "offline";
-  }
-}
-
-function drawChart(total) {
-  if (history.length < 2) return;
-  const w = 300, h = 70, n = history.length;
-  const pts = history.map((v, i) => [(i / (n - 1)) * w, h - 4 - (v / total) * (h - 8)]);
-  const line = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
-  $("sparkLine").setAttribute("d", line);
-  $("sparkArea").setAttribute("d", line + " L" + w + " " + h + " L0 " + h + " Z");
-  $("chartNow").textContent = history[n - 1] + " left";
-}
-
-// ---------- Redis stream feed ----------
-let lastTopId = null;
-async function refreshEvents() {
-  if (paused) return;
-  try {
-    let events = await (await fetch("/api/events")).json();
-    if (clearedAfter) events = events.filter((e) => streamNewer(e.stream_id, clearedAfter));
-    const top = events.length ? events[0].stream_id : "none";
-    if (top === lastTopId) return;            // nothing new, keep the list (no flicker)
-    lastTopId = top;
-    const feed = $("feed");
-    if (!events.length) { feed.innerHTML = '<li class="empty">No events yet. Buy something.</li>'; return; }
-    feed.innerHTML = "";
-    for (const e of events) {
-      let p = {};
-      try { p = JSON.parse(e.payload); } catch (err) {}
-      const id = p.order_id ?? p.OrderID ?? "?";
-      const ms = Number(String(e.stream_id).split("-")[0]);
-      const li = document.createElement("li");
-      li.className = "ok";
-      li.innerHTML =
+  setInterval(refreshStock, 1000);
+  setInterval(refreshEvents, 1500);
+})();
+</script>
+</body>
+</html>
