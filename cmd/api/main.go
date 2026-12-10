@@ -7,15 +7,20 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/SanjayNalluri/stocksync/internal/db"
+	"github.com/SanjayNalluri/stocksync/internal/httpapi"
 	"github.com/SanjayNalluri/stocksync/internal/orders"
 	"github.com/SanjayNalluri/stocksync/internal/outbox"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
+
+const eventStream = "orders.events"
 
 type orderRequest struct {
 	ProductID int64 `json:"product_id" binding:"required"`
@@ -46,27 +51,45 @@ func orderHandler(pool *pgxpool.Pool, place placeFunc) gin.HandlerFunc {
 	}
 }
 
+// getEnv reads an environment variable, or returns a default.
+func getEnv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
 func main() {
 	// ctx is cancelled when you press Ctrl+C, so everything shuts down cleanly
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Read the database address, or use the local Docker one
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://stocksync:stocksync@localhost:5432/stocksync"
+	// --- Settings (from environment variables, with local defaults) ---
+	dbURL := getEnv("DATABASE_URL", "postgres://stocksync:stocksync@localhost:5432/stocksync")
+	redisAddr := getEnv("REDIS_ADDR", "localhost:6379")
+	rateLimit, err := strconv.Atoi(getEnv("RATE_LIMIT", "20")) // requests per second per IP
+	if err != nil {
+		log.Fatalf("RATE_LIMIT must be a number: %v", err)
 	}
 
+	// --- Postgres ---
 	pool, err := db.Connect(ctx, dbURL)
 	if err != nil {
 		log.Fatalf("cannot connect to database: %v", err)
 	}
 	defer pool.Close()
 
-	// Start the outbox relay in the background
+	// --- Redis ---
+	rdb := redis.NewClient(&redis.Options{Addr: redisAddr})
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		log.Fatalf("cannot connect to redis: %v", err)
+	}
+	defer rdb.Close()
+
+	// --- Outbox relay: sends events to the Redis Stream in the background ---
 	relay := &outbox.Relay{
 		Pool:      pool,
-		Publisher: outbox.LogPublisher{},
+		Publisher: outbox.RedisPublisher{Client: rdb, Stream: eventStream},
 		Interval:  500 * time.Millisecond,
 		BatchSize: 100,
 	}
@@ -74,17 +97,19 @@ func main() {
 
 	r := gin.Default()
 
-	// Health check
+	// Health check: database AND redis
 	r.GET("/health", func(c *gin.Context) {
-		if err := pool.Ping(c.Request.Context()); err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db down"})
-			return
+		dbOK := pool.Ping(c.Request.Context()) == nil
+		redisOK := rdb.Ping(c.Request.Context()).Err() == nil
+		status := http.StatusOK
+		if !dbOK || !redisOK {
+			status = http.StatusServiceUnavailable
 		}
-		c.JSON(http.StatusOK, gin.H{"status": "ok", "db": "up"})
+		c.JSON(status, gin.H{"db": dbOK, "redis": redisOK})
 	})
 
-	// The REAL order endpoint: safe stock + Idempotency-Key + outbox event
-	r.POST("/orders", func(c *gin.Context) {
+	// The REAL order endpoint: rate limit + safe stock + Idempotency-Key + outbox event
+	r.POST("/orders", httpapi.RateLimit(rdb, rateLimit), func(c *gin.Context) {
 		key := c.GetHeader("Idempotency-Key")
 		if key == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Idempotency-Key header is required"})
@@ -116,7 +141,7 @@ func main() {
 	r.POST("/orders/atomic", orderHandler(pool, orders.PlaceAtomic)) // correct: one SQL statement
 	r.POST("/orders/locked", orderHandler(pool, orders.PlaceLocked)) // correct: row lock
 
-	// Reset: stock back to 100, delete all orders and events
+	// Reset: stock back to 100, delete all orders, events and the stream
 	r.POST("/admin/reset", func(c *gin.Context) {
 		_, err := pool.Exec(c.Request.Context(),
 			`TRUNCATE orders, outbox RESTART IDENTITY; UPDATE products SET stock = 100 WHERE id = 1;`)
@@ -124,6 +149,7 @@ func main() {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		rdb.Del(c.Request.Context(), eventStream)
 		c.JSON(http.StatusOK, gin.H{"status": "reset", "stock": 100})
 	})
 
@@ -145,7 +171,7 @@ func main() {
 		})
 	})
 
-	// Outbox stats: how many events are sent vs still waiting
+	// Outbox stats: events in Postgres vs events that reached the Redis Stream
 	r.GET("/admin/outbox", func(c *gin.Context) {
 		var total, pending int
 		err := pool.QueryRow(c.Request.Context(),
@@ -155,10 +181,12 @@ func main() {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		streamLen, _ := rdb.XLen(c.Request.Context(), eventStream).Result()
 		c.JSON(http.StatusOK, gin.H{
 			"events_total":     total,
 			"events_published": total - pending,
 			"events_pending":   pending,
+			"stream_length":    streamLen,
 		})
 	})
 
@@ -169,7 +197,7 @@ func main() {
 			log.Fatalf("server error: %v", err)
 		}
 	}()
-	log.Println("StockSync listening on :8080")
+	log.Printf("StockSync listening on :8080 (rate limit %d req/s per IP)", rateLimit)
 
 	<-ctx.Done() // wait for Ctrl+C
 	log.Println("shutting down...")
