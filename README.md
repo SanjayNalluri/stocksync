@@ -40,6 +40,7 @@ On the live dashboard you can buy a phone, retry the same request (idempotency),
 ## Tech stack
 
 Go · Gin · PostgreSQL (pgx) · Redis (go-redis) · Docker · GitHub Actions · k6 · HTML/JavaScript
+
 Deployed on Railway, with Postgres on Neon and Redis on Upstash.
 
 ## API
