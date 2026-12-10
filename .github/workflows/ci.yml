@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # Real Postgres and Redis for the tests
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stocksync
+          POSTGRES_PASSWORD: stocksync
+          POSTGRES_DB: stocksync
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stocksync"
+          --health-interval 2s
+          --health-retries 15
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+
+    env:
+      DATABASE_URL: postgres://stocksync:stocksync@localhost:5432/stocksync
+      REDIS_ADDR: localhost:6379
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Apply migrations
+        env:
+          PGPASSWORD: stocksync
+        run: |
+          for f in $(ls migrations/*.sql | sort); do
+            echo "Applying $f"
+            psql -h localhost -U stocksync -d stocksync -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (with race detector)
+        run: go test ./... -race -count=1 -v
+
+      - name: Build Docker image
+        run: docker build -t stocksync:ci .
