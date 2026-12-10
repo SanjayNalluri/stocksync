@@ -16,6 +16,7 @@ import (
 	"github.com/SanjayNalluri/stocksync/internal/httpapi"
 	"github.com/SanjayNalluri/stocksync/internal/orders"
 	"github.com/SanjayNalluri/stocksync/internal/outbox"
+	"github.com/SanjayNalluri/stocksync/web"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -91,13 +92,13 @@ func adminOnly(token string) gin.HandlerFunc {
 }
 
 func main() {
-	// ctx is cancelled on Ctrl+C (local) or SIGTERM (Render), so everything shuts down cleanly
+	// ctx is cancelled on Ctrl+C (local) or SIGTERM (cloud), so everything shuts down cleanly
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// --- Settings (from environment variables, with local defaults) ---
 	dbURL := getEnv("DATABASE_URL", "postgres://stocksync:stocksync@localhost:5432/stocksync")
-	port := getEnv("PORT", "8080") // Render sets PORT automatically
+	port := getEnv("PORT", "8080")
 	adminToken := os.Getenv("ADMIN_TOKEN")
 	rateLimit, err := strconv.Atoi(getEnv("RATE_LIMIT", "20")) // requests per second per IP
 	if err != nil {
@@ -132,6 +133,11 @@ func main() {
 
 	r := gin.Default()
 
+	// Dashboard page (web/index.html, built into the binary)
+	r.GET("/", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", web.Index)
+	})
+
 	// Health check: database AND redis
 	r.GET("/health", func(c *gin.Context) {
 		dbOK := pool.Ping(c.Request.Context()) == nil
@@ -141,6 +147,46 @@ func main() {
 			status = http.StatusServiceUnavailable
 		}
 		c.JSON(status, gin.H{"db": dbOK, "redis": redisOK})
+	})
+
+	// Public, read-only: product and stock for the dashboard
+	r.GET("/api/stock", func(c *gin.Context) {
+		var name string
+		var price, stock, sold int
+		err := pool.QueryRow(c.Request.Context(),
+			`SELECT p.name, p.price_cents, p.stock,
+			        (SELECT COALESCE(SUM(quantity), 0) FROM orders WHERE product_id = p.id)
+			 FROM products p WHERE p.id = 1`).
+			Scan(&name, &price, &stock, &sold)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"name":        name,
+			"price_cents": price,
+			"stock":       stock,
+			"sold":        sold,
+			"oversold":    sold + stock - 100,
+		})
+	})
+
+	// Public, read-only: the 15 newest events from the Redis Stream
+	r.GET("/api/events", func(c *gin.Context) {
+		msgs, err := rdb.XRevRangeN(c.Request.Context(), eventStream, "+", "-", 15).Result()
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		events := make([]gin.H, 0, len(msgs))
+		for _, m := range msgs {
+			events = append(events, gin.H{
+				"stream_id":  m.ID,
+				"event_type": m.Values["event_type"],
+				"payload":    m.Values["payload"],
+			})
+		}
+		c.JSON(http.StatusOK, events)
 	})
 
 	// The REAL order endpoint: rate limit + safe stock + Idempotency-Key + outbox event
@@ -171,7 +217,7 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"order_id": id, "replayed": true}) // same key seen before
 	})
 
-	// Everything below needs the admin token when ADMIN_TOKEN is set (on Render)
+	// Everything below needs the admin token when ADMIN_TOKEN is set (in the cloud)
 	admin := r.Group("/", adminOnly(adminToken))
 
 	// Test routes: three ways to place an order (for the overselling experiment)
